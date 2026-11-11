@@ -1,0 +1,186 @@
+package app.pico.browser
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Typeface
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+/** One plain scrolling list of settings, built in code so there's no extra library or XML to maintain. */
+class SettingsActivity : Activity() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var list: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = Prefs(this)
+        setTheme(if (prefs.isNight(this)) R.style.Theme_Pico_Dark else R.style.Theme_Pico)
+        super.onCreate(savedInstanceState)
+
+        val page = LinearLayout(this)
+        page.orientation = LinearLayout.VERTICAL
+        page.setBackgroundColor(attrColor(R.attr.pBg))
+
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(attrColor(R.attr.pBar))
+        val back = ImageView(this)
+        back.setImageResource(R.drawable.ic_back)
+        back.setPadding(dp(14), dp(14), dp(14), dp(14))
+        back.background = selectableBg()
+        back.setOnClickListener { finish() }
+        bar.addView(back, LinearLayout.LayoutParams(dp(52), dp(52)))
+        val title = TextView(this)
+        title.text = "Settings"
+        title.textSize = 18f
+        title.setTextColor(attrColor(R.attr.pText))
+        title.setTypeface(title.typeface, Typeface.BOLD)
+        bar.addView(title)
+        page.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+
+        list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(0, 0, 0, dp(24))
+        val scroll = ScrollView(this)
+        scroll.addView(list)
+        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        setContentView(page)
+        build()
+    }
+
+    private fun build() {
+        list.removeAllViews()
+
+        section("General")
+        choice("Search engine", Urls.engineNames, prefs.searchEngine) { prefs.searchEngine = it }
+        choice("Theme", listOf("System default", "Light", "Dark"), prefs.theme) {
+            prefs.theme = it
+            recreate()
+        }
+        val sizes = listOf(80, 90, 100, 110, 120, 140)
+        choice("Text size", sizes.map { "$it%" }, sizes.indexOf(prefs.textZoom).let { if (it < 0) 2 else it }) {
+            prefs.textZoom = sizes[it]
+        }
+
+        section("Privacy")
+        toggle("Block ads and trackers", "Blocks requests to known ad and tracking domains", prefs.adBlock) { prefs.adBlock = it }
+        toggle("Block third-party cookies", "Stops cross-site tracking cookies", prefs.blockThirdPartyCookies) { prefs.blockThirdPartyCookies = it }
+        toggle("Send Do Not Track", "Also sends the Global Privacy Control signal", prefs.sendDnt) { prefs.sendDnt = it }
+        toggle("Block pop-ups", "Only allow new windows you tap to open", prefs.blockPopups) { prefs.blockPopups = it }
+        toggle("Clear data on exit", "Wipes cookies, cache and history when you tap Exit", prefs.clearOnExit) { prefs.clearOnExit = it }
+        toggle("No-trace mode", "Don't save history or open tabs; clear everything on exit", prefs.noTrace) {
+            prefs.noTrace = it
+            if (it) prefs.savedTabs = ""
+        }
+        action("Clear browsing data now", "Cookies, cache, site data and history") {
+            AlertDialog.Builder(this)
+                .setTitle("Clear browsing data?")
+                .setMessage("Cookies, cache, site data and history will be deleted.")
+                .setPositiveButton("Clear") { _, _ ->
+                    WebData.clearAll(this, emptyList())
+                    Toast.makeText(this, "Data cleared", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        section("Content")
+        toggle("JavaScript", "Turning this off breaks many sites", prefs.javascript) { prefs.javascript = it }
+        toggle("Block images", "Saves data and memory", prefs.noImages) { prefs.noImages = it }
+        toggle("Desktop mode", "Ask sites for their desktop version", prefs.desktopMode) { prefs.desktopMode = it }
+        toggle("Restore tabs on launch", "Reopen the tabs you had open last time", prefs.restoreTabs) { prefs.restoreTabs = it }
+
+        section("About")
+        action("Set as default browser", "Open links from other apps in Pico") {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Open Android Settings > Apps > Default apps", Toast.LENGTH_LONG).show()
+            }
+        }
+        info("Pico Browser 0.1.0", "Built on Android System WebView. Keep \"Android System WebView\" updated in the Play Store for security fixes.")
+        info("Ad list", "Based on the AdAway hosts list (CC BY 3.0).")
+    }
+
+    // ------------------------------------------------------------ row builders
+
+    private fun section(label: String) {
+        val tv = TextView(this)
+        tv.text = label
+        tv.textSize = 13f
+        tv.setTypeface(tv.typeface, Typeface.BOLD)
+        tv.setTextColor(attrColor(R.attr.pAccent))
+        tv.setPadding(dp(20), dp(22), dp(20), dp(6))
+        list.addView(tv)
+    }
+
+    private fun addRow(title: String, summary: String?, trailing: View? = null, onClick: (() -> Unit)? = null) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(20), dp(13), dp(20), dp(13))
+        if (onClick != null) {
+            row.background = selectableBg()
+            row.setOnClickListener { onClick() }
+        }
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val t = TextView(this)
+        t.text = title
+        t.textSize = 16f
+        t.setTextColor(attrColor(R.attr.pText))
+        col.addView(t)
+        if (!summary.isNullOrEmpty()) {
+            val s = TextView(this)
+            s.text = summary
+            s.textSize = 13f
+            s.setTextColor(attrColor(R.attr.pSub))
+            s.setPadding(0, dp(2), 0, 0)
+            col.addView(s)
+        }
+        row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (trailing != null) row.addView(trailing)
+        list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun toggle(title: String, summary: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+        val sw = Switch(this)
+        sw.isChecked = value
+        sw.setOnCheckedChangeListener { _, checked -> onChange(checked) }
+        addRow(title, summary, sw) { sw.toggle() }
+    }
+
+    private fun choice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        val index = selected.coerceIn(0, labels.size - 1)
+        addRow(title, labels[index]) {
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(labels.toTypedArray(), index) { dialog, which ->
+                    dialog.dismiss()
+                    onPick(which)
+                    build()
+                }
+                .show()
+        }
+    }
+
+    private fun action(title: String, summary: String?, onClick: () -> Unit) {
+        addRow(title, summary, null, onClick)
+    }
+
+    private fun info(title: String, summary: String) {
+        addRow(title, summary)
+    }
+}

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Plain platform Material themes: no AppCompat / Material Components, so the APK stays tiny. -->
+    <style name="Theme.Pico" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/light_bg</item>
+        <item name="android:colorBackground">@color/light_bg</item>
+        <item name="android:statusBarColor">@color/light_bar</item>
+        <item name="android:navigationBarColor">@color/light_bar</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/light_accent</item>
+        <item name="pBg">@color/light_bg</item>
+        <item name="pBar">@color/light_bar</item>
+        <item name="pField">@color/light_field</item>
+        <item name="pText">@color/light_text</item>
+        <item name="pSub">@color/light_sub</item>
+        <item name="pAccent">@color/light_accent</item>
+        <item name="pIcon">@color/light_icon</item>
+        <item name="pDivider">@color/light_divider</item>
+    </style>
+
+    <style name="Theme.Pico.Dark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dark_bg</item>
+        <item name="android:colorBackground">@color/dark_bg</item>
+        <item name="android:statusBarColor">@color/dark_bar</item>
+        <item name="android:navigationBarColor">@color/dark_bar</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/dark_accent</item>
+        <item name="pBg">@color/dark_bg</item>
+        <item name="pBar">@color/dark_bar</item>
+        <item name="pField">@color/dark_field</item>
+        <item name="pText">@color/dark_text</item>
+        <item name="pSub">@color/dark_sub</item>
+        <item name="pAccent">@color/dark_accent</item>
+        <item name="pIcon">@color/dark_icon</item>
+        <item name="pDivider">@color/dark_divider</item>
+    </style>
+
+    <style name="SheetAnim">
+        <item name="android:windowEnterAnimation">@anim/sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_out</item>
+    </style>
+</resources>

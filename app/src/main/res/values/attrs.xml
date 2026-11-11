@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="pBg" format="color" />
+    <attr name="pBar" format="color" />
+    <attr name="pField" format="color" />
+    <attr name="pText" format="color" />
+    <attr name="pSub" format="color" />
+    <attr name="pAccent" format="color" />
+    <attr name="pIcon" format="color" />
+    <attr name="pDivider" format="color" />
+</resources>
