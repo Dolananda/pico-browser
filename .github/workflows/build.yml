@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # needed to create the release
     steps:
       - uses: actions/checkout@v4
 
@@ -17,13 +19,33 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Validates the Gradle wrapper jar checksum and caches Gradle.
       - uses: gradle/actions/setup-gradle@v3
 
       - name: Build release APK
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
+      - name: Name the APK
+        id: apk
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          NAME="PicoBrowser-v${VERSION}-build${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$NAME"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
           name: PicoBrowser-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ steps.apk.outputs.name }}
+
+      - name: Create GitHub release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.apk.outputs.version }}-build${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" "${{ steps.apk.outputs.name }}" \
+            --target "$GITHUB_SHA" \
+            --title "Pico Browser ${{ steps.apk.outputs.version }} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Download **${{ steps.apk.outputs.name }}** below and open it on your phone to install. If you already have Pico installed, it updates in place and keeps your bookmarks and settings." \
+            --latest
