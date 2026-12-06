@@ -7,6 +7,7 @@ import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -19,10 +20,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.Base64
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -31,6 +34,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -92,8 +96,15 @@ class MainActivity : Activity() {
         setTheme(if (appliedNight) R.style.Theme_Pico_Dark else R.style.Theme_Pico)
         super.onCreate(savedInstanceState)
 
+        if (savedInstanceState == null && prefs.pendingWipe) {
+            WebData.clearAll(this, emptyList())
+            prefs.savedTabs = ""
+            prefs.pendingWipe = false
+            prefs.pendingClearWebViews = false
+        }
+
         store = Store.get(this)
-        adBlocker = AdBlocker(this)
+        adBlocker = AdBlocker.get(this)
         setContentView(R.layout.activity_main)
 
         main = findViewById(R.id.main)
@@ -135,6 +146,18 @@ class MainActivity : Activity() {
             return
         }
         applyAllSettings()
+        if (!prefs.noTrace && !prefs.clearOnExit) {
+            prefs.pendingWipe = false
+        }
+        if (prefs.pendingClearWebViews) {
+            prefs.pendingClearWebViews = false
+            for (t in tabs) {
+                t.webView?.apply {
+                    clearHistory()
+                    clearFormData()
+                }
+            }
+        }
         current?.webView?.onResume()
         if (current?.isStart == true) refreshShortcuts()
     }
@@ -142,6 +165,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         current?.webView?.onPause()
         CookieManager.getInstance().flush()
+        if (prefs.noTrace || prefs.clearOnExit) prefs.pendingWipe = true
         prefs.savedTabs = if (prefs.noTrace || !prefs.restoreTabs) "" else serializeTabs()
         super.onPause()
     }
@@ -223,7 +247,7 @@ class MainActivity : Activity() {
                     selectTab(tabs[obj.optInt("cur", 0).coerceIn(0, tabs.size - 1)])
                     restored = true
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 tabs.clear()
             }
         }
@@ -388,7 +412,7 @@ class MainActivity : Activity() {
         applySettings(wv)
         wv.webViewClient = PicoClient(this, t)
         wv.webChromeClient = PicoChrome(this, t)
-        wv.setDownloadListener { url, ua, cd, mime, _ -> startDownload(url, ua, cd, mime) }
+        wv.setDownloadListener { url, ua, cd, mime, _ -> startDownload(url, ua, cd, mime, wv.url) }
         wv.setOnLongClickListener { onLongPress(wv) }
         wv.setFindListener { active, matches, _ ->
             if (t === current) findCount.text = if (matches == 0) "0/0" else "${active + 1}/$matches"
@@ -498,7 +522,7 @@ class MainActivity : Activity() {
             } else {
                 Intent(Intent.ACTION_VIEW, Uri.parse(url))
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             return
         }
         val fallback = intent.getStringExtra("browser_fallback_url")
@@ -508,7 +532,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Open") { _, _ ->
                 try {
                     startActivity(intent)
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     if (fallback != null && fallback.startsWith("http")) navigate(fallback)
                     else toast("No app can open this link")
                 }
@@ -523,14 +547,24 @@ class MainActivity : Activity() {
         return try {
             startActivityForResult(params.createIntent(), REQ_FILE)
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             filePathCallback = null
             false
         }
     }
 
-    private fun startDownload(url: String, ua: String?, contentDisposition: String?, mime: String?) {
-        if (!url.startsWith("http")) {
+    private fun startDownload(
+        url: String,
+        ua: String?,
+        contentDisposition: String?,
+        mime: String?,
+        referer: String? = null
+    ) {
+        if (url.startsWith("data:", ignoreCase = true)) {
+            saveDataUri(url)
+            return
+        }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
             toast("This kind of link can't be downloaded")
             return
         }
@@ -543,17 +577,54 @@ class MainActivity : Activity() {
                     val req = DownloadManager.Request(Uri.parse(url))
                     if (!mime.isNullOrEmpty()) req.setMimeType(mime)
                     if (!ua.isNullOrEmpty()) req.addRequestHeader("User-Agent", ua)
+                    if (!referer.isNullOrEmpty()) req.addRequestHeader("Referer", referer)
                     CookieManager.getInstance().getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
                     (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
                     toast("Downloading $name")
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     toast("Download failed")
                 }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun saveDataUri(dataUri: String) {
+        val comma = dataUri.indexOf(',')
+        if (comma < 5) {
+            toast("Invalid image data")
+            return
+        }
+        val meta = dataUri.substring(5, comma)
+        val isBase64 = meta.endsWith(";base64", ignoreCase = true)
+        val mime = meta.substringBefore(';').ifBlank { "application/octet-stream" }
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+        val name = "pico_${System.currentTimeMillis()}.$ext"
+        val payload = dataUri.substring(comma + 1)
+
+        Thread {
+            val ok = try {
+                val bytes = if (isBase64) Base64.decode(payload, Base64.DEFAULT) else Uri.decode(payload).toByteArray()
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("MediaStore insert failed")
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("OutputStream unavailable")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread { toast(if (ok) "Saved $name" else "Download failed") }
+        }.start()
     }
 
     private fun onLongPress(wv: WebView): Boolean {
@@ -585,7 +656,10 @@ class MainActivity : Activity() {
             options.add(LinkOption("Share link") { shareText(link) })
         }
         if (image != null) {
-            options.add(LinkOption("Save image") { startDownload(image, mobileUa, null, null) })
+            options.add(LinkOption("Save image") {
+                val activeUa = if (prefs.desktopMode) desktopUa else mobileUa
+                startDownload(image, activeUa, null, null, current?.url)
+            })
             options.add(LinkOption("Open image in new tab") { newTab(image, current, false) })
         }
         AlertDialog.Builder(this)
@@ -772,7 +846,7 @@ class MainActivity : Activity() {
     private fun refreshShortcuts() {
         shortcuts.removeAllViews()
         val sub = attrColor(R.attr.pSub)
-        for (site in store.bookmarks.take(16)) {
+        for (site in store.bookmarksSnapshot().take(16)) {
             val cell = LinearLayout(this)
             cell.orientation = LinearLayout.VERTICAL
             cell.gravity = Gravity.CENTER_HORIZONTAL
@@ -882,7 +956,7 @@ class MainActivity : Activity() {
         sheet = ListSheet(
             act = this,
             title = "Bookmarks",
-            provider = { store.bookmarks.map { Row(it.title.ifBlank { it.url }, it.url, it) } },
+            provider = { store.bookmarksSnapshot().map { Row(it.title.ifBlank { it.url }, it.url, it) } },
             onClick = { row ->
                 sheet.dismiss()
                 navigate((row.tag as Site).url)
@@ -906,7 +980,7 @@ class MainActivity : Activity() {
                 store.clearHistory()
                 sheet.refresh()
             },
-            provider = { store.history.map { Row(it.title.ifBlank { it.url }, it.url, it) } },
+            provider = { store.historySnapshot().map { Row(it.title.ifBlank { it.url }, it.url, it) } },
             onClick = { row ->
                 sheet.dismiss()
                 navigate((row.tag as Site).url)
@@ -920,7 +994,7 @@ class MainActivity : Activity() {
     private fun openDownloads() {
         try {
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             toast("No app available to show downloads")
         }
     }
@@ -958,8 +1032,10 @@ class MainActivity : Activity() {
         prefs.noTrace = !prefs.noTrace
         if (prefs.noTrace) {
             prefs.savedTabs = ""
+            prefs.pendingWipe = true
             toast("No trace: history isn't saved and data is cleared on exit")
         } else {
+            if (!prefs.clearOnExit) prefs.pendingWipe = false
             toast("No-trace mode off")
         }
     }
@@ -1023,6 +1099,7 @@ class MainActivity : Activity() {
 
     private fun exitApp() {
         if (prefs.clearOnExit || prefs.noTrace) WebData.clearAll(this, tabs.mapNotNull { it.webView })
+        prefs.pendingWipe = false
         finishAndRemoveTask()
     }
 

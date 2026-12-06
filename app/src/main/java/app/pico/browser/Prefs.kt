@@ -52,6 +52,8 @@ class Prefs(context: Context) {
     var noTrace by boolPref("noTrace", false)
 
     var savedTabs by strPref("tabs", "")
+    var pendingWipe by boolPref("pendingWipe", false)
+    var pendingClearWebViews by boolPref("pendingClearWebViews", false)
 
     fun isNight(ctx: Context): Boolean = when (theme) {
         1 -> false

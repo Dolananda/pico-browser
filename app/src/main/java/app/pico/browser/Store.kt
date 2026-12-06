@@ -8,67 +8,88 @@ import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 data class Site(val title: String, val url: String) {
     // AutoCompleteTextView uses toString() when the user picks a suggestion.
     override fun toString(): String = url
 }
 
-/** Bookmarks and history. One shared instance so every screen sees the same lists. */
+/** Bookmarks and history. Thread-safe snapshots with off-main-thread JSON persistence. */
 class Store private constructor(context: Context) {
     private val sp: SharedPreferences =
         context.getSharedPreferences("pico_data", Context.MODE_PRIVATE)
+    private val lock = Any()
+    private val io = Executors.newSingleThreadExecutor()
 
-    val bookmarks = ArrayList<Site>()
-    val history = ArrayList<Site>() // newest first
+    private val bookmarks = ArrayList<Site>()
+    private val history = ArrayList<Site>() // newest first
 
     init {
-        if (!sp.getBoolean("seeded", false)) {
-            bookmarks.addAll(
-                listOf(
-                    Site("Wikipedia", "https://en.m.wikipedia.org/"),
-                    Site("Reddit", "https://old.reddit.com/"),
-                    Site("YouTube", "https://m.youtube.com/"),
-                    Site("GitHub", "https://github.com/")
+        synchronized(lock) {
+            if (!sp.getBoolean("seeded", false)) {
+                bookmarks.addAll(
+                    listOf(
+                        Site("Wikipedia", "[https://en.m.wikipedia.org/](https://en.m.wikipedia.org/)"),
+                        Site("Reddit", "[https://old.reddit.com/](https://old.reddit.com/)"),
+                        Site("YouTube", "[https://m.youtube.com/](https://m.youtube.com/)"),
+                        Site("GitHub", "[https://github.com/](https://github.com/)")
+                    )
                 )
-            )
-            save("bookmarks", bookmarks)
-            sp.edit().putBoolean("seeded", true).apply()
-        } else {
-            load("bookmarks", bookmarks)
+                saveAsync("bookmarks", bookmarks.toList())
+                sp.edit().putBoolean("seeded", true).apply()
+            } else {
+                load("bookmarks", bookmarks)
+            }
+            load("history", history)
         }
-        load("history", history)
     }
 
-    fun isBookmarked(url: String): Boolean = bookmarks.any { it.url == url }
+    fun bookmarksSnapshot(): List<Site> = synchronized(lock) { bookmarks.toList() }
+
+    fun historySnapshot(): List<Site> = synchronized(lock) { history.toList() }
+
+    fun isBookmarked(url: String): Boolean = synchronized(lock) { bookmarks.any { it.url == url } }
 
     /** Returns true if the page was added, false if it was removed. */
     fun toggleBookmark(title: String, url: String): Boolean {
-        return if (isBookmarked(url)) {
-            removeBookmark(url)
-            false
-        } else {
-            bookmarks.add(Site(title.ifBlank { url }, url))
-            save("bookmarks", bookmarks)
-            true
+        val snapshot: List<Site>
+        val added: Boolean
+        synchronized(lock) {
+            if (bookmarks.any { it.url == url }) {
+                bookmarks.removeAll { it.url == url }
+                added = false
+            } else {
+                bookmarks.add(Site(title.ifBlank { url }, url))
+                added = true
+            }
+            snapshot = bookmarks.toList()
         }
+        saveAsync("bookmarks", snapshot)
+        return added
     }
 
     fun removeBookmark(url: String) {
-        bookmarks.removeAll { it.url == url }
-        save("bookmarks", bookmarks)
+        val snapshot = synchronized(lock) {
+            bookmarks.removeAll { it.url == url }
+            bookmarks.toList()
+        }
+        saveAsync("bookmarks", snapshot)
     }
 
     fun addHistory(title: String, url: String) {
-        history.removeAll { it.url == url }
-        history.add(0, Site(title.ifBlank { url }, url))
-        while (history.size > MAX_HISTORY) history.removeAt(history.size - 1)
-        save("history", history)
+        val snapshot = synchronized(lock) {
+            history.removeAll { it.url == url }
+            history.add(0, Site(title.ifBlank { url }, url))
+            while (history.size > MAX_HISTORY) history.removeAt(history.size - 1)
+            history.toList()
+        }
+        saveAsync("history", snapshot)
     }
 
     fun clearHistory() {
-        history.clear()
-        save("history", history)
+        synchronized(lock) { history.clear() }
+        saveAsync("history", emptyList())
     }
 
     private fun load(key: String, out: MutableList<Site>) {
@@ -79,15 +100,17 @@ class Store private constructor(context: Context) {
                 val o = arr.getJSONObject(i)
                 out.add(Site(o.optString("t"), o.optString("u")))
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Corrupt data: start empty rather than crash.
         }
     }
 
-    private fun save(key: String, list: List<Site>) {
-        val arr = JSONArray()
-        for (s in list) arr.put(JSONObject().put("t", s.title).put("u", s.url))
-        sp.edit().putString(key, arr.toString()).apply()
+    private fun saveAsync(key: String, snapshot: List<Site>) {
+        io.execute {
+            val arr = JSONArray()
+            for (s in snapshot) arr.put(JSONObject().put("t", s.title).put("u", s.url))
+            sp.edit().putString(key, arr.toString()).apply()
+        }
     }
 
     companion object {
@@ -118,9 +141,13 @@ object WebData {
                 v.clearFormData()
             }
         } else {
-            val tmp = WebView(context)
-            tmp.clearCache(true)
-            tmp.destroy()
+            try {
+                val tmp = WebView(context)
+                tmp.clearCache(true)
+                tmp.destroy()
+            } catch (_: Exception) {
+                // Ignore if WebView provider is temporarily unavailable.
+            }
         }
         Store.get(context).clearHistory()
     }

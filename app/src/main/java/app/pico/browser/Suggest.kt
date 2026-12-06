@@ -53,12 +53,12 @@ class SuggestAdapter(private val ctx: Context, private val store: Store) : BaseA
             if (q.isNotEmpty()) {
                 try {
                     val seen = HashSet<String>()
-                    for (s in store.bookmarks.toList() + store.history.toList()) {
+                    for (s in store.bookmarksSnapshot() + store.historySnapshot()) {
                         if (out.size >= 6) break
                         if (!seen.add(s.url)) continue
                         if (s.url.lowercase().contains(q) || s.title.lowercase().contains(q)) out.add(s)
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     out.clear()
                 }
             }

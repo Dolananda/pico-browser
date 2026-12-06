@@ -3,7 +3,9 @@ package app.pico.browser
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -79,10 +81,18 @@ class SettingsActivity : Activity() {
         toggle("Block third-party cookies", "Stops cross-site tracking cookies", prefs.blockThirdPartyCookies) { prefs.blockThirdPartyCookies = it }
         toggle("Send Do Not Track", "Also sends the Global Privacy Control signal", prefs.sendDnt) { prefs.sendDnt = it }
         toggle("Block pop-ups", "Only allow new windows you tap to open", prefs.blockPopups) { prefs.blockPopups = it }
-        toggle("Clear data on exit", "Wipes cookies, cache and history when you tap Exit", prefs.clearOnExit) { prefs.clearOnExit = it }
+        toggle("Clear data on exit", "Wipes cookies, cache and history when you exit", prefs.clearOnExit) {
+            prefs.clearOnExit = it
+            if (!it && !prefs.noTrace) prefs.pendingWipe = false
+        }
         toggle("No-trace mode", "Don't save history or open tabs; clear everything on exit", prefs.noTrace) {
             prefs.noTrace = it
-            if (it) prefs.savedTabs = ""
+            if (it) {
+                prefs.savedTabs = ""
+                prefs.pendingWipe = true
+            } else if (!prefs.clearOnExit) {
+                prefs.pendingWipe = false
+            }
         }
         action("Clear browsing data now", "Cookies, cache, site data and history") {
             AlertDialog.Builder(this)
@@ -90,6 +100,7 @@ class SettingsActivity : Activity() {
                 .setMessage("Cookies, cache, site data and history will be deleted.")
                 .setPositiveButton("Clear") { _, _ ->
                     WebData.clearAll(this, emptyList())
+                    prefs.pendingClearWebViews = true
                     Toast.makeText(this, "Data cleared", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
@@ -106,11 +117,21 @@ class SettingsActivity : Activity() {
         action("Set as default browser", "Open links from other apps in Pico") {
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 Toast.makeText(this, "Open Android Settings > Apps > Default apps", Toast.LENGTH_LONG).show()
             }
         }
-        info("Pico Browser 0.1.0", "Built on Android System WebView. Keep \"Android System WebView\" updated in the Play Store for security fixes.")
+        val versionName = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0).versionName
+            } ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        info("Pico Browser $versionName".trim(), "Built on Android System WebView. Keep \"Android System WebView\" updated in the Play Store for security fixes.")
         info("Ad list", "Based on the AdAway hosts list (CC BY 3.0).")
     }
 
@@ -126,7 +147,12 @@ class SettingsActivity : Activity() {
         list.addView(tv)
     }
 
-    private fun addRow(title: String, summary: String?, trailing: View? = null, onClick: (() -> Unit)? = null) {
+    private fun addRow(
+        title: String,
+        summary: String?,
+        trailing: View? = null,
+        onClick: (() -> Unit)? = null
+    ): TextView? {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
@@ -142,6 +168,7 @@ class SettingsActivity : Activity() {
         t.textSize = 16f
         t.setTextColor(attrColor(R.attr.pText))
         col.addView(t)
+        var summaryView: TextView? = null
         if (!summary.isNullOrEmpty()) {
             val s = TextView(this)
             s.text = summary
@@ -149,10 +176,12 @@ class SettingsActivity : Activity() {
             s.setTextColor(attrColor(R.attr.pSub))
             s.setPadding(0, dp(2), 0, 0)
             col.addView(s)
+            summaryView = s
         }
         row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (trailing != null) row.addView(trailing)
         list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return summaryView
     }
 
     private fun toggle(title: String, summary: String?, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -163,14 +192,16 @@ class SettingsActivity : Activity() {
     }
 
     private fun choice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
-        val index = selected.coerceIn(0, labels.size - 1)
-        addRow(title, labels[index]) {
+        var current = selected.coerceIn(0, labels.size - 1)
+        var summaryView: TextView? = null
+        summaryView = addRow(title, labels[current]) {
             AlertDialog.Builder(this)
                 .setTitle(title)
-                .setSingleChoiceItems(labels.toTypedArray(), index) { dialog, which ->
+                .setSingleChoiceItems(labels.toTypedArray(), current) { dialog, which ->
                     dialog.dismiss()
+                    current = which
+                    summaryView?.text = labels[which]
                     onPick(which)
-                    build()
                 }
                 .show()
         }

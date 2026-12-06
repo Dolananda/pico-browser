@@ -7,12 +7,12 @@ object Urls {
     val engineNames = listOf("DuckDuckGo", "Brave Search", "Startpage", "Qwant", "Google", "Bing")
 
     private val engineUrls = listOf(
-        "https://duckduckgo.com/?q=%s",
-        "https://search.brave.com/search?q=%s",
-        "https://www.startpage.com/sp/search?query=%s",
-        "https://www.qwant.com/?q=%s",
-        "https://www.google.com/search?q=%s",
-        "https://www.bing.com/search?q=%s"
+        "[https://duckduckgo.com/?q=%s](https://duckduckgo.com/?q=%s)",
+        "[https://search.brave.com/search?q=%s](https://search.brave.com/search?q=%s)",
+        "[https://www.startpage.com/sp/search?query=%s](https://www.startpage.com/sp/search?query=%s)",
+        "[https://www.qwant.com/?q=%s](https://www.qwant.com/?q=%s)",
+        "[https://www.google.com/search?q=%s](https://www.google.com/search?q=%s)",
+        "[https://www.bing.com/search?q=%s](https://www.bing.com/search?q=%s)"
     )
 
     private val ipv4 = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?(/.*)?$")
@@ -37,14 +37,15 @@ object Urls {
 
     private fun isLocal(lower: String): Boolean {
         val hostPart = lower.substringBefore('/')
-        return lower.startsWith("localhost") || ipv4.matches(lower) || hostPart.endsWith(".local")
+        val hostOnly = hostPart.substringBefore(':')
+        return hostOnly == "localhost" || hostOnly.endsWith(".local") || ipv4.matches(lower)
     }
 
     /** Short text for the address bar when it isn't being edited. */
     fun displayHost(url: String): String {
         val host = try {
             Uri.parse(url).host
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
         return host?.removePrefix("www.") ?: url

@@ -22,7 +22,7 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (!request.isForMainFrame && a.prefs.adBlock && a.adBlocker.isBlocked(request.url.host)) {
-            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(EMPTY_BYTES))
         }
         return null
     }
@@ -35,6 +35,7 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
         ) {
             return false
         }
+        if (scheme == "file" || scheme == "content") return true
         // Anything else (mailto:, tel:, intent:, market:, app deep links) leaves the browser, and only
         // when the user actually tapped something. Pages can't silently launch other apps.
         if (request.hasGesture()) a.openExternal(request.url.toString())
@@ -65,9 +66,12 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) {
-            a.showErrorPage(tab, view, request.url.toString(), error.description.toString())
+        if (!request.isForMainFrame) return
+        val desc = error.description?.toString().orEmpty()
+        if (error.errorCode == ERROR_UNSUPPORTED_SCHEME || desc.contains("ERR_ABORTED", ignoreCase = true)) {
+            return
         }
+        a.showErrorPage(tab, view, request.url.toString(), desc)
     }
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -85,6 +89,10 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         a.onRenderGone(tab, view)
         return true
+    }
+
+    companion object {
+        private val EMPTY_BYTES = ByteArray(0)
     }
 }
 
