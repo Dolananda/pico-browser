@@ -6,6 +6,8 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -30,10 +32,10 @@ class Store private constructor(context: Context) {
             if (!sp.getBoolean("seeded", false)) {
                 bookmarks.addAll(
                     listOf(
-                        Site("Wikipedia", "[https://en.m.wikipedia.org/](https://en.m.wikipedia.org/)"),
-                        Site("Reddit", "[https://old.reddit.com/](https://old.reddit.com/)"),
-                        Site("YouTube", "[https://m.youtube.com/](https://m.youtube.com/)"),
-                        Site("GitHub", "[https://github.com/](https://github.com/)")
+                        Site("Wikipedia", "https://en.m.wikipedia.org/"),
+                        Site("Reddit", "https://old.reddit.com/"),
+                        Site("YouTube", "https://m.youtube.com/"),
+                        Site("GitHub", "https://github.com/")
                     )
                 )
                 saveAsync("bookmarks", bookmarks.toList())
@@ -69,12 +71,59 @@ class Store private constructor(context: Context) {
         return added
     }
 
+    fun updateBookmark(oldUrl: String, newTitle: String, newUrl: String) {
+        val cleanUrl = newUrl.trim()
+        if (cleanUrl.isEmpty()) return
+        val cleanTitle = newTitle.trim().ifEmpty { cleanUrl }
+        val snapshot = synchronized(lock) {
+            val idx = bookmarks.indexOfFirst { it.url == oldUrl }
+            if (idx >= 0) {
+                bookmarks[idx] = Site(cleanTitle, cleanUrl)
+            } else if (bookmarks.none { it.url == cleanUrl }) {
+                bookmarks.add(Site(cleanTitle, cleanUrl))
+            }
+            bookmarks.toList()
+        }
+        saveAsync("bookmarks", snapshot)
+    }
+
     fun removeBookmark(url: String) {
         val snapshot = synchronized(lock) {
             bookmarks.removeAll { it.url == url }
             bookmarks.toList()
         }
         saveAsync("bookmarks", snapshot)
+    }
+
+    fun exportBookmarksJson(): String {
+        val snapshot = bookmarksSnapshot()
+        val arr = JSONArray()
+        for (s in snapshot) {
+            arr.put(JSONObject().put("title", s.title).put("url", s.url))
+        }
+        return arr.toString(2)
+    }
+
+    /** Merges bookmarks from a JSON array; returns number of new bookmarks added. */
+    fun importBookmarksJson(raw: String): Int {
+        val arr = JSONArray(raw)
+        val snapshot: List<Site>
+        var added = 0
+        synchronized(lock) {
+            val existing = bookmarks.map { it.url }.toHashSet()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = (o.optString("url").ifBlank { o.optString("u") }).trim()
+                if (url.isEmpty() || (!url.startsWith("http://") && !url.startsWith("https://"))) continue
+                if (!existing.add(url)) continue
+                val title = (o.optString("title").ifBlank { o.optString("t") }).trim().ifEmpty { url }
+                bookmarks.add(Site(title, url))
+                added++
+            }
+            snapshot = bookmarks.toList()
+        }
+        if (added > 0) saveAsync("bookmarks", snapshot)
+        return added
     }
 
     fun addHistory(title: String, url: String) {
@@ -126,8 +175,26 @@ class Store private constructor(context: Context) {
     }
 }
 
-/** Wipes everything the web engine and the app remember. */
+/** Wipes browsing data for regular and incognito WebView profiles. */
 object WebData {
+    const val INCOGNITO_PROFILE = "pico_incognito"
+
+    fun clearIncognitoProfile() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        try {
+            val store = ProfileStore.getInstance()
+            val profile = store.getProfile(INCOGNITO_PROFILE)
+            if (profile != null) {
+                profile.cookieManager.removeAllCookies(null)
+                profile.cookieManager.flush()
+                profile.webStorage.deleteAllData()
+                store.deleteProfile(INCOGNITO_PROFILE)
+            }
+        } catch (_: Exception) {
+            // Best-effort cleanup if a profile is still winding down.
+        }
+    }
+
     @Suppress("DEPRECATION")
     fun clearAll(context: Context, liveViews: List<WebView>) {
         CookieManager.getInstance().removeAllCookies(null)
@@ -149,6 +216,7 @@ object WebData {
                 // Ignore if WebView provider is temporarily unavailable.
             }
         }
+        clearIncognitoProfile()
         Store.get(context).clearHistory()
     }
 }

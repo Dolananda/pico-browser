@@ -6,6 +6,8 @@ import android.net.http.SslError
 import android.os.Message
 import android.view.View
 import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -21,7 +23,12 @@ import java.io.ByteArrayInputStream
 class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewClient() {
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        if (!request.isForMainFrame && a.prefs.adBlock && a.adBlocker.isBlocked(request.url.host)) {
+        if (!request.isForMainFrame &&
+            a.prefs.adBlock &&
+            !a.prefs.isAdBlockPaused(tab.currentHost) &&
+            a.adBlocker.isBlocked(request.url.host)
+        ) {
+            tab.blockedCount.incrementAndGet()
             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(EMPTY_BYTES))
         }
         return null
@@ -44,6 +51,10 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         tab.url = url
+        tab.currentHost = Urls.hostOf(url)
+        tab.blockedCount.set(0)
+        tab.jsDialogCount = 0
+        tab.mutedDialogs = false
         tab.progress = 5
         a.onTabChanged(tab)
         a.onProgress(tab)
@@ -51,9 +62,10 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
 
     override fun onPageFinished(view: WebView, url: String) {
         tab.url = url
+        tab.currentHost = Urls.hostOf(url)
         tab.title = view.title ?: tab.title
         tab.progress = 100
-        if (url.startsWith("http") && url != tab.errorUrl && !a.prefs.noTrace) {
+        if (url.startsWith("http") && url != tab.errorUrl && !tab.incognito) {
             a.store.addHistory(tab.title, url)
         }
         a.onTabChanged(tab)
@@ -62,6 +74,7 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         tab.url = url
+        tab.currentHost = Urls.hostOf(url)
         a.onTabChanged(tab)
     }
 
@@ -96,7 +109,7 @@ class PicoClient(private val a: MainActivity, private val tab: Tab) : WebViewCli
     }
 }
 
-/** Progress, titles, pop-ups, file pickers and full-screen video. */
+/** Progress, titles, pop-ups, JS dialogs, file pickers and full-screen video. */
 class PicoChrome(private val a: MainActivity, private val tab: Tab) : WebChromeClient() {
 
     override fun onProgressChanged(view: WebView, newProgress: Int) {
@@ -107,6 +120,27 @@ class PicoChrome(private val a: MainActivity, private val tab: Tab) : WebChromeC
     override fun onReceivedTitle(view: WebView, title: String?) {
         tab.title = title ?: ""
         a.onTabChanged(tab)
+    }
+
+    override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+        a.showJsDialog(tab, url, message.orEmpty(), isConfirm = false, promptDefault = null, result = result, promptResult = null)
+        return true
+    }
+
+    override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+        a.showJsDialog(tab, url, message.orEmpty(), isConfirm = true, promptDefault = null, result = result, promptResult = null)
+        return true
+    }
+
+    override fun onJsPrompt(
+        view: WebView,
+        url: String?,
+        message: String?,
+        defaultValue: String?,
+        result: JsPromptResult
+    ): Boolean {
+        a.showJsDialog(tab, url, message.orEmpty(), isConfirm = true, promptDefault = defaultValue.orEmpty(), result = null, promptResult = result)
+        return true
     }
 
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {

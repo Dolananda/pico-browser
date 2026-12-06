@@ -13,7 +13,7 @@
         android:focusableInTouchMode="true"
         android:orientation="vertical">
 
-        <!-- Address bar (top, like Via) -->
+        <!-- Address bar (repositioned dynamically when bottom address bar is enabled) -->
         <LinearLayout
             android:id="@+id/topBar"
             android:layout_width="match_parent"
@@ -24,26 +24,29 @@
             android:paddingVertical="6dp">
 
             <LinearLayout
+                android:id="@+id/addressBox"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_field"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="12dp"
+                android:paddingStart="4dp"
                 android:paddingEnd="2dp">
 
                 <ImageView
                     android:id="@+id/siteIcon"
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
+                    android:layout_width="34dp"
+                    android:layout_height="38dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:padding="8dp"
                     android:src="@drawable/ic_search" />
 
                 <AutoCompleteTextView
                     android:id="@+id/addressBar"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="2dp"
                     android:layout_weight="1"
                     android:background="@null"
                     android:completionThreshold="1"
@@ -72,6 +75,7 @@
 
         <!-- Thin divider that doubles as the progress track -->
         <FrameLayout
+            android:id="@+id/progressWrap"
             android:layout_width="match_parent"
             android:layout_height="2dp"
             android:background="?attr/pDivider">
@@ -112,46 +116,42 @@
                     android:paddingHorizontal="20dp"
                     android:paddingBottom="24dp">
 
+                    <ImageView
+                        android:id="@+id/startLogo"
+                        android:layout_width="68dp"
+                        android:layout_height="68dp"
+                        android:layout_marginTop="56dp"
+                        android:scaleType="centerCrop"
+                        android:src="@mipmap/ic_launcher" />
+
                     <TextView
+                        android:id="@+id/incognitoTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="48dp"
-                        android:text="Pico"
+                        android:layout_marginTop="16dp"
+                        android:text="Incognito"
                         android:textColor="?attr/pText"
-                        android:textSize="38sp"
-                        android:textStyle="bold" />
+                        android:textSize="22sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
-                    <LinearLayout
-                        android:id="@+id/fakeSearch"
+                    <TextView
+                        android:id="@+id/incognitoDesc"
                         android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="28dp"
-                        android:background="@drawable/bg_field"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp">
-
-                        <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
-                            android:src="@drawable/ic_search" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
-                            android:text="Search or type address"
-                            android:textColor="?attr/pSub"
-                            android:textSize="15sp" />
-                    </LinearLayout>
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="History, cookies, and site data from incognito tabs are cleared when all incognito tabs are closed."
+                        android:textColor="?attr/pSub"
+                        android:textSize="14sp"
+                        android:visibility="gone" />
 
                     <GridLayout
                         android:id="@+id/shortcuts"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="28dp"
+                        android:layout_marginTop="36dp"
                         android:columnCount="4" />
                 </LinearLayout>
             </ScrollView>
@@ -216,11 +216,12 @@
         </LinearLayout>
 
         <View
+            android:id="@+id/barDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="?attr/pDivider" />
 
-        <!-- Bottom toolbar: back, forward, menu, tabs, home (same order as Via) -->
+        <!-- Bottom toolbar: back, forward, menu, tabs, home -->
         <LinearLayout
             android:id="@+id/bottomBar"
             android:layout_width="match_parent"

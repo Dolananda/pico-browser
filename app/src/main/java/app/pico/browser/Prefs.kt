@@ -11,6 +11,9 @@ class Prefs(context: Context) {
     private val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences("pico_settings", Context.MODE_PRIVATE)
 
+    @Volatile
+    private var whitelistCache: Set<String> = loadWhitelist()
+
     private fun boolPref(key: String, def: Boolean): ReadWriteProperty<Any?, Boolean> =
         object : ReadWriteProperty<Any?, Boolean> {
             override fun getValue(thisRef: Any?, property: KProperty<*>): Boolean = sp.getBoolean(key, def)
@@ -38,6 +41,7 @@ class Prefs(context: Context) {
     var searchEngine by intPref("engine", 0)
     var theme by intPref("theme", 0) // 0 = follow system, 1 = light, 2 = dark
     var textZoom by intPref("textZoom", 100)
+    var bottomAddressBar by boolPref("bottomBar", false)
 
     var adBlock by boolPref("adBlock", true)
     var blockThirdPartyCookies by boolPref("blockTpc", true)
@@ -49,16 +53,36 @@ class Prefs(context: Context) {
     var noImages by boolPref("noImages", false)
     var desktopMode by boolPref("desktop", false)
     var restoreTabs by boolPref("restoreTabs", true)
-    var noTrace by boolPref("noTrace", false)
 
     var savedTabs by strPref("tabs", "")
     var pendingWipe by boolPref("pendingWipe", false)
     var pendingClearWebViews by boolPref("pendingClearWebViews", false)
+
+    private fun loadWhitelist(): Set<String> =
+        sp.getStringSet(KEY_ADBLOCK_ALLOW, null)?.toSet() ?: emptySet()
+
+    fun isAdBlockPaused(host: String?): Boolean {
+        if (host.isNullOrEmpty()) return false
+        return whitelistCache.contains(host.lowercase())
+    }
+
+    /** Sets whether AdBlock is paused for [host]. */
+    fun setAdBlockPaused(host: String, paused: Boolean) {
+        val h = host.lowercase()
+        val updated = HashSet(whitelistCache)
+        if (paused) updated.add(h) else updated.remove(h)
+        whitelistCache = updated.toSet()
+        sp.edit().putStringSet(KEY_ADBLOCK_ALLOW, updated).apply()
+    }
 
     fun isNight(ctx: Context): Boolean = when (theme) {
         1 -> false
         2 -> true
         else -> (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+    }
+
+    companion object {
+        private const val KEY_ADBLOCK_ALLOW = "adblock_allow"
     }
 }

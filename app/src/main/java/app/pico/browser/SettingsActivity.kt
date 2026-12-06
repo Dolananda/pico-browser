@@ -75,6 +75,9 @@ class SettingsActivity : Activity() {
         choice("Text size", sizes.map { "$it%" }, sizes.indexOf(prefs.textZoom).let { if (it < 0) 2 else it }) {
             prefs.textZoom = sizes[it]
         }
+        toggle("Address bar at bottom", "Move the address bar above the bottom toolbar", prefs.bottomAddressBar) {
+            prefs.bottomAddressBar = it
+        }
 
         section("Privacy")
         toggle("Block ads and trackers", "Blocks requests to known ad and tracking domains", prefs.adBlock) { prefs.adBlock = it }
@@ -83,16 +86,7 @@ class SettingsActivity : Activity() {
         toggle("Block pop-ups", "Only allow new windows you tap to open", prefs.blockPopups) { prefs.blockPopups = it }
         toggle("Clear data on exit", "Wipes cookies, cache and history when you exit", prefs.clearOnExit) {
             prefs.clearOnExit = it
-            if (!it && !prefs.noTrace) prefs.pendingWipe = false
-        }
-        toggle("No-trace mode", "Don't save history or open tabs; clear everything on exit", prefs.noTrace) {
-            prefs.noTrace = it
-            if (it) {
-                prefs.savedTabs = ""
-                prefs.pendingWipe = true
-            } else if (!prefs.clearOnExit) {
-                prefs.pendingWipe = false
-            }
+            if (!it) prefs.pendingWipe = false
         }
         action("Clear browsing data now", "Cookies, cache, site data and history") {
             AlertDialog.Builder(this)
@@ -111,7 +105,11 @@ class SettingsActivity : Activity() {
         toggle("JavaScript", "Turning this off breaks many sites", prefs.javascript) { prefs.javascript = it }
         toggle("Block images", "Saves data and memory", prefs.noImages) { prefs.noImages = it }
         toggle("Desktop mode", "Ask sites for their desktop version", prefs.desktopMode) { prefs.desktopMode = it }
-        toggle("Restore tabs on launch", "Reopen the tabs you had open last time", prefs.restoreTabs) { prefs.restoreTabs = it }
+        toggle("Restore tabs on launch", "Reopen normal tabs you had open last time", prefs.restoreTabs) { prefs.restoreTabs = it }
+
+        section("Bookmarks")
+        action("Export bookmarks", "Save bookmarks to a JSON file") { exportBookmarks() }
+        action("Import bookmarks", "Restore bookmarks from a JSON file") { importBookmarks() }
 
         section("About")
         action("Set as default browser", "Open links from other apps in Pico") {
@@ -133,6 +131,66 @@ class SettingsActivity : Activity() {
         }
         info("Pico Browser $versionName".trim(), "Built on Android System WebView. Keep \"Android System WebView\" updated in the Play Store for security fixes.")
         info("Ad list", "Based on the AdAway hosts list (CC BY 3.0).")
+    }
+
+    private fun exportBookmarks() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "pico-bookmarks.json")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_EXPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun importBookmarks() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (resultCode != RESULT_OK || data?.data == null) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val uri = data.data!!
+        when (requestCode) {
+            REQ_EXPORT -> {
+                try {
+                    val json = Store.get(this).exportBookmarksJson()
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                        ?: throw IllegalStateException("OutputStream unavailable")
+                    Toast.makeText(this, "Bookmarks exported", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_IMPORT -> {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("InputStream unavailable")
+                    val count = Store.get(this).importBookmarksJson(raw)
+                    val msg = if (count == 0) "No new bookmarks found" else "Imported $count bookmark" + if (count == 1) "" else "s"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Invalid bookmarks file", Toast.LENGTH_SHORT).show()
+                }
+            }
+            else -> super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     // ------------------------------------------------------------ row builders
@@ -213,5 +271,10 @@ class SettingsActivity : Activity() {
 
     private fun info(title: String, summary: String) {
         addRow(title, summary)
+    }
+
+    companion object {
+        private const val REQ_EXPORT = 10
+        private const val REQ_IMPORT = 11
     }
 }
